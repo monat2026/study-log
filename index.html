@@ -71,9 +71,12 @@ textarea{min-height:90px}
 <main id="app"></main>
 <nav class="tabs" id="tabs"></nav>
 <script>
-const KEY='studylog.v2';
+const KEY='studylog.data',VER=3;
 let S={items:[],logs:{},vision:'',seen:'',plans:{}},mem=null,tab='today',day=ymd(new Date()),vc=true,msg='';
-function load(){try{const r=localStorage.getItem(KEY)||localStorage.getItem('studylog.v1');if(r)S=Object.assign(S,JSON.parse(r))}catch(e){if(mem)S=mem}S.plans=S.plans||{}}
+/* 更新時もデータが引き継がれるよう、項目は「追加のみ」・不足項目は既定値で補完する(migrate)。旧形式を読む前に退避コピーも残す */
+function migrate(o){o.items=(o.items||[]).map(it=>Object.assign({u:'',d:'',w:'',m:'',t:'',tt:'',s:1},it,{subs:(it.subs||[]).map(x=>Object.assign({arch:false},x))}));o.logs=o.logs||{};o.plans=o.plans||{};o.vision=o.vision||'';o.seen=o.seen||'';o.ver=VER;return o}
+function load(){let raw=null;try{raw=localStorage.getItem(KEY)||localStorage.getItem('studylog.v2')||localStorage.getItem('studylog.v1')}catch(e){}
+ try{if(raw){const o=JSON.parse(raw);if((o.ver||0)<VER){try{localStorage.setItem('studylog.bak'+(o.ver||0),raw)}catch(e){}}S=migrate(o)}else if(mem)S=mem;else S=migrate(S)}catch(e){S=mem||migrate(S)}}
 function save(){mem=S;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function pd(s){const[a,b,c]=s.split('-').map(Number);return new Date(a,b-1,c)}
@@ -82,6 +85,7 @@ function wstart(d){const x=new Date(d);x.setDate(x.getDate()-((x.getDay()+6)%7))
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function fmt(n){return Math.round(n*10)/10}
 const subs=it=>it.subs||[];
+const act=it=>subs(it).filter(s=>!s.arch);
 const mine=(k,id)=>k===id||k.startsWith(id+'/');
 function vk(k,d){return(S.logs[ymd(d)]||{})[k]||0}
 function val(id,d){const o=S.logs[ymd(d)]||{};let t=0;for(const k in o)if(mine(k,id))t+=o[k];return t}
@@ -95,7 +99,7 @@ function head(){const v=S.vision.trim();return v?`<div class="vision ${vc?'c':''
 
 /* ---- 目標メモ(前日の計画) ---- */
 function sugList(D){const wk=wstart(D),days=7-((D.getDay()+6)%7),yd=add(D,-1);
- return S.items.map(it=>{const wt=+it.w||(+it.d?it.d*7:0);if(!wt)return null;return{it,wt,ws:sum(it.id,wk,yd),r:sum(it.id,add(D,-7),yd)/wt}}).filter(Boolean).sort((a,b)=>a.r-b.r).slice(0,3).map(({it,wt,ws})=>{const st=+it.s||1;let a=Math.max(0,wt-ws)/days;if(a<=0)a=+it.d||0;if(a<=0)return null;a=Math.ceil(a/st)*st;let h='';const ss=subs(it);if(ss.length>1){const f=ss.map(s=>({s,v:sumk(it.id+'/'+s.id,add(D,-28),yd)})).sort((x,y)=>x.v-y.v)[0];h='('+f.s.name+'を重点に)'}return it.name+h+' '+fmt(a)+it.u}).filter(Boolean)}
+ return S.items.map(it=>{const wt=+it.w||(+it.d?it.d*7:0);if(!wt)return null;return{it,wt,ws:sum(it.id,wk,yd),r:sum(it.id,add(D,-7),yd)/wt}}).filter(Boolean).sort((a,b)=>a.r-b.r).slice(0,3).map(({it,wt,ws})=>{const st=+it.s||1;let a=Math.max(0,wt-ws)/days;if(a<=0)a=+it.d||0;if(a<=0)return null;a=Math.ceil(a/st)*st;let h='';const ss=act(it);if(ss.length>1){const f=ss.map(s=>({s,v:sumk(it.id+'/'+s.id,add(D,-28),yd)})).sort((x,y)=>x.v-y.v)[0];h='('+f.s.name+'を重点に)'}return it.name+h+' '+fmt(a)+it.u}).filter(Boolean)}
 function ensurePlan(ds){if(ds!==ymd(new Date())||(S.plans[ds]&&S.plans[ds].lines.length))return;const l=sugList(pd(ds));if(l.length){S.plans[ds]={lines:l,done:{},auto:true};save()}}
 function planCard(ds,title){ensurePlan(ds);const p=S.plans[ds];
  if(!p||!p.lines.length)return`<div class="card"><h3>📝 ${title}</h3><div class="sub">記入がありません。「振り返り」タブで前日に書いておけます。</div></div>`;
@@ -109,21 +113,21 @@ function irow(k,label,step){return`<div class="row" style="margin:6px 0"><span c
 function vToday(){const t=pd(day),a=wstart(t),m=new Date(t.getFullYear(),t.getMonth(),1);
  let h=`<div class="card"><div class="row"><input type="date" value="${day}" onchange="day=this.value||day;render()"><button class="btn g" onclick="day=ymd(new Date());render()">今日</button></div></div>`+planCard(day,day===ymd(new Date())?'今日の目標':day+' の目標')+bkNote();
  if(!S.items.length)return h+'<div class="card sub">まず「設定」タブで学習項目を追加してください。</div>';
- return h+S.items.map(it=>{const ss=subs(it),st=+it.s||1;
+ return h+S.items.map(it=>{const ss=subs(it).filter(s=>!s.arch||vk(it.id+'/'+s.id,t)>0),st=+it.s||1;
   return`<div class="card"><div class="row"><h3 class="sp">${esc(it.name)}</h3>${chips(it)}</div>`+
-  (ss.length?ss.map(s=>irow(it.id+'/'+s.id,s.name,st)).join('')+`<div class="sub" style="text-align:right">この日の合計 ${fmt(val(it.id,t))} ${esc(it.u)}</div>`:irow(it.id,'記録量('+it.u+')',st))+
+  (ss.length?ss.map(s=>irow(it.id+'/'+s.id,s.name+(s.arch?'(終了)':''),st)).join('')+`<div class="sub" style="text-align:right">この日の合計 ${fmt(val(it.id,t))} ${esc(it.u)}</div>`:irow(it.id,'記録量('+it.u+')',st))+
   pgRow('日',val(it.id,t),it.d,it.u,'d')+pgRow('週',sum(it.id,a,t),it.w,it.u,'w')+pgRow('月',sum(it.id,m,t),it.m,it.u,'m')+'</div>'}).join('')+`<div class="ok-t">${msg}</div>`}
 function setv(k,v){const o=S.logs[day]=S.logs[day]||{};v=Math.max(0,parseFloat(v)||0);if(v)o[k]=v;else delete o[k];save();msg='✓ 保存しました';render()}
 function bump(k,n){setv(k,vk(k,pd(day))+n)}
 
 /* ---- 進捗 ---- */
 function brk(it){const ss=subs(it);if(!ss.length)return'';const t=pd(day),a=wstart(t),m=new Date(t.getFullYear(),t.getMonth(),1);
- const rows=ss.map(s=>{const k=it.id+'/'+s.id;return{n:s.name,w:sumk(k,a,t),m:sumk(k,m,t)}});
+ const rows=ss.map(s=>{const k=it.id+'/'+s.id;return{n:s.name+(s.arch?'(終了)':''),a:s.arch,w:sumk(k,a,t),m:sumk(k,m,t)}}).filter(r=>!r.a||r.w>0||r.m>0);
  const rw=sum(it.id,a,t)-rows.reduce((x,r)=>x+r.w,0),rm=sum(it.id,m,t)-rows.reduce((x,r)=>x+r.m,0);if(rw>0||rm>0)rows.push({n:'その他',w:rw,m:rm});
  const mt=rows.reduce((x,r)=>x+r.m,0)||1;
  return`<div class="sub" style="margin:10px 0 2px">小項目の内訳(バー=今月の配分)</div>`+rows.map(r=>`<div style="margin:6px 0" class="c-m"><div class="row sub"><span class="sp">${esc(r.n)}</span><span>週 ${fmt(r.w)} ・月 ${fmt(r.m)} ${esc(it.u)}(${Math.round(r.m/mt*100)}%)</span></div><div class="bar"><i style="width:${r.m/mt*100}%"></i></div></div>`).join('')}
 function vProg(){const t=pd(day),a=wstart(t),m=new Date(t.getFullYear(),t.getMonth(),1);
- return`<h2>進捗(${day} 時点)</h2>`+(S.items.map(it=>`<div class="card"><h3>${esc(it.name)}</h3>${pgRow('日',val(it.id,t),it.d,it.u,'d')}${pgRow('週',sum(it.id,a,t),it.w,it.u,'w')}${pgRow('月',sum(it.id,m,t),it.m,it.u,'m')}${pgRow('全体',total(it.id),it.t,it.u,'t')}${brk(it)}</div>`).join('')||'<div class="card sub">項目がありません。</div>')}
+ return`<h2>進捗(${day} 時点)</h2>`+(S.items.map(it=>`<div class="card"><h3>${esc(it.name)}</h3>${it.tt?`<div class="sub" style="white-space:pre-wrap;margin-bottom:6px">🎯 ${esc(it.tt)}</div>`:''}${pgRow('日',val(it.id,t),it.d,it.u,'d')}${pgRow('週',sum(it.id,a,t),it.w,it.u,'w')}${pgRow('月',sum(it.id,m,t),it.m,it.u,'m')}${pgRow('全体',total(it.id),it.t,it.u,'t')}${brk(it)}</div>`).join('')||'<div class="card sub">項目がありません。</div>')}
 
 /* ---- 振り返り ---- */
 function stat(it){const t=new Date();t.setHours(0,0,0,0);const wk=sum(it.id,add(t,-6),t);const tgt=+it.w||(+it.d?it.d*7:0);const ld=lastDone(it.id);return{it,r:tgt>0?wk/tgt:null,gap:ld?Math.round((t-pd(ld))/864e5):null}}
@@ -170,16 +174,17 @@ function vRev(){const t=new Date();t.setHours(0,0,0,0);const top=vRevOld().split
   ser.push({n:'全体平均',c:'var(--tx)',k:1,p:wk.map(m=>{const rs=S.items.map(i=>wrate(i,m)).filter(x=>x!=null);return rs.length?rs.reduce((a,b)=>a+Math.min(1,b),0)/rs.length:null})});
   return top+sel+`<div class="card"><h3>全体の達成度(日ごと)</h3>${leg}<div class="sub">1マス=1日。色は「1日の目標」がある全項目の達成度(各項目の上限100%)の平均。数字は日付、黒枠は今日。</div>${grid(allF,t)}</div><div class="card"><h3>週ごとの全体達成度</h3><div class="sub">各項目の週目標(なければ日目標×7)に対する達成率の平均(上限100%)と、記録した日数。</div>${rows}</div><div class="card"><h3>項目別の週達成率の推移(8週間)</h3>${lineChart(lab,ser)}<div class="leg">${ser.map(s=>`<span><i style="background:${s.c}"></i>${esc(s.n)}</span>`).join('')}</div><div class="sub">横軸は週の開始日。破線が100%。右端の週は途中経過です。</div></div>`}
  const it=S.items.find(i=>i.id===revSel),tg=wtgt(it);
- return top+sel+`<div class="card"><h3>${esc(it.name)}:日ごとの記録</h3>${leg}<div class="sub">1マス=1日。色は「1日の目標」に対する達成度(空欄なら記録があれば達成扱い)。数字は日付、黒枠は今日。</div>${grid(itemF(it),t)}</div><div class="card"><h3>週ごとの合計(8週間・${esc(it.u)})</h3>${barChart(lab,wk.map(m=>sum(it.id,m,add(m,6))),tg)}<div class="sub">${tg>0?'破線=週目標'+(+it.w?'':'(日目標×7)')+'。超えた週は別色。':'週目標・日目標が未設定のため目標線はありません。'}右端の週は途中経過です。</div>${brk(it)}</div>`}
+ return top+sel+`<div class="card"><h3>${esc(it.name)}:日ごとの記録</h3>${it.tt?`<div class="sub" style="white-space:pre-wrap;margin-bottom:6px">🎯 ${esc(it.tt)}</div>`:''}${leg}<div class="sub">1マス=1日。色は「1日の目標」に対する達成度(空欄なら記録があれば達成扱い)。数字は日付、黒枠は今日。</div>${grid(itemF(it),t)}</div><div class="card"><h3>週ごとの合計(8週間・${esc(it.u)})</h3>${barChart(lab,wk.map(m=>sum(it.id,m,add(m,6))),tg)}<div class="sub">${tg>0?'破線=週目標'+(+it.w?'':'(日目標×7)')+'。超えた週は別色。':'週目標・日目標が未設定のため目標線はありません。'}右端の週は途中経過です。</div>${brk(it)}</div>`}
 function bkNote(){if(!Object.keys(S.logs).length)return'';const n=S.lastBackup?Math.round((new Date().setHours(0,0,0,0)-pd(S.lastBackup))/864e5):null;if(n!==null&&n<7)return'';return`<div class="card sub">💾 ${n===null?'まだバックアップしていません':n+'日間バックアップしていません'}。「設定」タブでJSONをコピーして保管してください。</div>`}
 
 /* ---- 設定 ---- */
 function lab(c,t){return`<label class="lc c-${c}">${t}</label>`}
 function vSet(){return`<h2>なりたい姿(全体目標)</h2><div class="card"><textarea placeholder="学習を進めた先に、何ができるようになりたいか" onchange="S.vision=this.value;save();render()">${esc(S.vision)}</textarea><div class="sub">各タブの上部に常時表示し、1日の最初に開いたときにも大きく表示します。</div></div>
  <h2>学習項目と目標</h2><div class="sub" style="margin-bottom:6px">目標が空欄のものは、画面に表示されません。</div>`+S.items.map((it,i)=>`<div class="card"><div class="grid2"><div><label>項目名</label><input value="${esc(it.name)}" onchange="ed(${i},'name',this.value)"></div><div><label>単位(分・ページ等)</label><input value="${esc(it.u)}" onchange="ed(${i},'u',this.value)"></div>
- <div style="grid-column:1/-1"><label>小項目(「、」か改行で区切る。例:英作文、リスニング)</label><input value="${esc(subs(it).map(s=>s.name).join('、'))}" onchange="edSubs(${i},this.value)"></div>
+ <div style="grid-column:1/-1"><label>小項目(「、」か改行で区切る。外した小項目も過去の記録は残ります)</label><input value="${esc(act(it).map(s=>s.name).join('、'))}" onchange="edSubs(${i},this.value)">${subs(it).some(s=>s.arch)?`<div class="sub">終了した小項目: ${esc(subs(it).filter(s=>s.arch).map(s=>s.name).join('、'))}(再度入力すると復活)</div>`:''}</div>
+ <div style="grid-column:1/-1"><label>全体目標(文章で。例:英検準1級に合格する)</label><textarea style="min-height:60px" onchange="ed(${i},'tt',this.value)">${esc(it.tt||'')}</textarea></div>
  <div>${lab('d','1日の目標(青)')}<input type="number" inputmode="decimal" value="${it.d||''}" onchange="ed(${i},'d',this.value)"></div><div>${lab('w','1週の目標(緑)')}<input type="number" inputmode="decimal" value="${it.w||''}" onchange="ed(${i},'w',this.value)"></div>
- <div>${lab('m','1か月の目標(橙)')}<input type="number" inputmode="decimal" value="${it.m||''}" onchange="ed(${i},'m',this.value)"></div><div>${lab('t','全体目標(紫)')}<input type="number" inputmode="decimal" value="${it.t||''}" onchange="ed(${i},'t',this.value)"></div>
+ <div>${lab('m','1か月の目標(橙)')}<input type="number" inputmode="decimal" value="${it.m||''}" onchange="ed(${i},'m',this.value)"></div><div>${lab('t','全体の数値目標(紫)')}<input type="number" inputmode="decimal" value="${it.t||''}" onchange="ed(${i},'t',this.value)"></div>
  <div><label>＋/−の刻み</label><input type="number" inputmode="decimal" value="${it.s||1}" onchange="ed(${i},'s',this.value)"></div><div style="align-self:end"><button class="btn r" onclick="del(${i})">削除</button></div></div></div>`).join('')+
  `<button class="btn" onclick="S.items.push({id:'i'+Date.now(),name:'新しい項目',u:'分',d:'',w:'',m:'',t:'',s:10,subs:[]});save();render()">＋ 項目を追加</button>
  <h2 style="margin-top:20px">バックアップ</h2><div class="card"><div class="sub" style="margin-bottom:8px">この環境では外部サービスへ直接送信できないため、コピーして貼り付ける方式です。</div>
@@ -187,7 +192,9 @@ function vSet(){return`<h2>なりたい姿(全体目標)</h2><div class="card"><
  <div class="sub" style="margin:10px 0 4px">復元:バックアップJSONを貼り付けて実行</div><textarea id="imp" placeholder="ここにJSONを貼り付け"></textarea><button class="btn" style="margin-top:6px" onclick="imp()">復元する</button><div class="ok-t" id="bm"></div></div>
  <div class="sub">データはこの端末のブラウザ内に保存されます。定期的にバックアップしてください。</div>`}
 function ed(i,k,v){S.items[i][k]=['d','w','m','t','s'].includes(k)?(parseFloat(v)||''):v;save();render()}
-function edSubs(i,v){const it=S.items[i],old=subs(it);it.subs=v.split(/[、,\n]/).map(s=>s.trim()).filter(Boolean).map(n=>old.find(o=>o.name===n)||{id:'s'+Math.random().toString(36).slice(2,7),name:n});save();render()}
+function edSubs(i,v){const it=S.items[i],old=subs(it),out=[];
+ v.split(/[、,\n]/).map(s=>s.trim()).filter(Boolean).forEach(n=>{const o=old.find(x=>x.name===n);if(o){o.arch=false;if(!out.includes(o))out.push(o)}else out.push({id:'s'+Math.random().toString(36).slice(2,7),name:n,arch:false})});
+ old.forEach(o=>{if(!out.includes(o)){o.arch=true;out.push(o)}});it.subs=out;save();render()}
 function del(i){if(confirm('この項目を削除しますか?(記録は残ります)')){S.items.splice(i,1);save();render()}}
 function nameOf(k){const[id,sid]=k.split('/');const it=S.items.find(x=>x.id===id);if(!it)return k;const s=sid&&subs(it).find(x=>x.id===sid);return it.name+(s?'/'+s.name:'')+'('+it.u+')'}
 function exp(f){if(f==='json')return JSON.stringify(S);const dates=Object.keys(S.logs).sort(),keys=[...new Set(dates.flatMap(d=>Object.keys(S.logs[d])))];
@@ -196,7 +203,7 @@ function exp(f){if(f==='json')return JSON.stringify(S);const dates=Object.keys(S
 async function cp(f){const t=exp(f);let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){}
  if(!ok){const ta=document.getElementById('imp');ta.value=t;ta.select();try{ok=document.execCommand('copy')}catch(e){}}
  if(ok){S.lastBackup=ymd(new Date());save()}document.getElementById('bm').textContent=ok?'✓ コピーしました。Notionのページに貼り付けてください':'コピーできないため、下の欄に出力しました。全選択してコピーしてください'}
-function imp(){try{const o=JSON.parse(document.getElementById('imp').value);if(!o.items||!o.logs)throw 0;if(!confirm('現在のデータを置き換えます。よろしいですか?'))return;S=Object.assign({vision:'',seen:'',plans:{}},o);save();render()}catch(e){document.getElementById('bm').textContent='JSONを読み取れませんでした'}}
+function imp(){try{const o=JSON.parse(document.getElementById('imp').value);if(!o.items||!o.logs)throw 0;if(!confirm('現在のデータを置き換えます。よろしいですか?'))return;S=migrate(Object.assign({},o));save();render()}catch(e){document.getElementById('bm').textContent='JSONを読み取れませんでした'}}
 
 function render(){document.getElementById('app').innerHTML=head()+({today:vToday,prog:vProg,rev:vRev,set:vSet}[tab])();
  document.getElementById('tabs').innerHTML=[['today','✏️ 記録'],['prog','📊 進捗'],['rev','🔍 振り返り'],['set','⚙️ 設定']].map(([k,l])=>`<button class="${tab===k?'on':''}" onclick="tab='${k}';msg='';window.scrollTo(0,0);render()">${l}</button>`).join('');msg=''}
